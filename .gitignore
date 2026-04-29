@@ -1,0 +1,10 @@
+#Ignore build folders
+bin/
+obj/
+
+#Ignore datasets
+dataset.csv
+*.csv
+
+#Ignore local env files
+appsettings.Development.json
