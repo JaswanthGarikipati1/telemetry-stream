@@ -15,58 +15,63 @@ public class Worker : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        _logger.LogInformation("Edge Telemetry Service started at: {time}", DateTimeOffset.Now);
+        _logger.LogInformation("Universal Edge Telemetry started at: {time}", DateTimeOffset.Now);
+        using var client = new HttpClient();
 
         while (!stoppingToken.IsCancellationRequested)
         {
             if (!File.Exists(_csvFilePath))
             {
-                _logger.LogWarning("Dataset {file} not found. Ensure it is in the working directory.", _csvFilePath);
+                _logger.LogWarning("Dataset {file} not found.", _csvFilePath);
                 await Task.Delay(5000, stoppingToken);
                 continue;
             }
 
             using var reader = new StreamReader(_csvFilePath);
-            bool isHeader = true;
+            
+            // 1. DYNAMIC HEADER PARSING
+            // Read the first line to get our column names
+            var headerLine = await reader.ReadLineAsync(stoppingToken);
+            if (string.IsNullOrWhiteSpace(headerLine)) continue;
+            
+            // Standardize all headers to UPPERCASE so we can search them easily later
+            var headers = headerLine.Split(',').Select(h => h.Trim().ToUpperInvariant()).ToArray();
+            _logger.LogInformation("Universal Parser locked onto {count} telemetry sensors.", headers.Length);
 
             while (await reader.ReadLineAsync(stoppingToken) is { } line)
             {
-                if (isHeader)
-                {
-                    isHeader = false;
-                    continue;
-                }
-
                 var data = line.Split(',');
                 
-                // As long as we have at least 5 columns, we can extract our core metrics
-                if (data.Length >= 5)
+                // Skip rows that are broken or missing columns
+                if (data.Length != headers.Length) continue; 
+
+                // 2. BUILD THE DYNAMIC DICTIONARY
+                var payload = new Dictionary<string, object>();
+                
+                for (int i = 0; i < headers.Length; i++)
                 {
-                    // Using TryParse ensures the app never crashes if a sensor drops a frame or sends a blank value
-                    var payload = new
+                    // Try to parse as a number for the dashboard. If it fails (like a Timestamp), leave it as text.
+                    if (double.TryParse(data[i], CultureInfo.InvariantCulture, out double num))
                     {
-                        Timestamp = data[0],
-                        RPM = double.TryParse(data[1], CultureInfo.InvariantCulture, out var rpm) ? rpm : 0,
-                        Speed = double.TryParse(data[2], CultureInfo.InvariantCulture, out var speed) ? speed : 0,
-                        Throttle = double.TryParse(data[3], CultureInfo.InvariantCulture, out var throttle) ? throttle : 0,
-                        MAF = double.TryParse(data[4], CultureInfo.InvariantCulture, out var maf) ? maf : 0
-                    };
-
-                    // _logger.LogInformation("Telemetry - Time: {time} | RPM: {rpm:F1} | Speed: {speed:F1} | Throttle: {throttle:F1}% | MAF: {maf:F2} g/s", 
-                    //     payload.Timestamp, payload.RPM, payload.Speed, payload.Throttle, payload.MAF);
-                    using var client = new HttpClient();
-
-                    await client.PostAsJsonAsync("http://host.docker.internal:8000/ingest", payload);
-
-                    Console.WriteLine($"Sent RPM: {payload.RPM} to python brain...");
+                        payload[headers[i]] = num;
+                    }
+                    else
+                    {
+                        payload[headers[i]] = data[i];
+                    }
                 }
 
-                // Simulate the real-time polling rate of an ELM327 adapter
+                // 3. BLAST THE FULL DICTIONARY TO PYTHON
+                try 
+                {
+                    await client.PostAsJsonAsync("http://host.docker.internal:8000/ingest", payload, stoppingToken);
+                }
+                catch (Exception) { /* Fail silently if Python is offline */ }
+
                 await Task.Delay(100, stoppingToken); 
             }
             
-            _logger.LogInformation("End of dataset reached. Looping telemetry stream.");
-            // Brief pause before restarting the file
+            _logger.LogInformation("End of dataset. Looping stream.");
             await Task.Delay(1000, stoppingToken);
         }
     }
