@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net.Http.Json;
 
 namespace MockEdgeService;
 
@@ -51,8 +52,13 @@ public class Worker : BackgroundService
                         MAF = double.TryParse(data[4], CultureInfo.InvariantCulture, out var maf) ? maf : 0
                     };
 
-                    _logger.LogInformation("Telemetry - Time: {time} | RPM: {rpm:F1} | Speed: {speed:F1} | Throttle: {throttle:F1}% | MAF: {maf:F2} g/s", 
-                        payload.Timestamp, payload.RPM, payload.Speed, payload.Throttle, payload.MAF);
+                    // _logger.LogInformation("Telemetry - Time: {time} | RPM: {rpm:F1} | Speed: {speed:F1} | Throttle: {throttle:F1}% | MAF: {maf:F2} g/s", 
+                    //     payload.Timestamp, payload.RPM, payload.Speed, payload.Throttle, payload.MAF);
+                    using var client = new HttpClient();
+
+                    await client.PostAsJsonAsync("http://host.docker.internal:8000/ingest", payload);
+
+                    Console.WriteLine($"Sent RPM: {payload.RPM} to python brain...");
                 }
 
                 // Simulate the real-time polling rate of an ELM327 adapter

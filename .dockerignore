@@ -1,2 +1,9 @@
 bin/
 obj/
+
+# dataset.csv
+# *.csv
+
+# appsettings.Development.json
+
+TelemetryBrain/
